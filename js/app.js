@@ -1,96 +1,94 @@
-// 管理首页、选裁判、三题倒计时和最后的奖状页面。
-import { drawQuestions, loadQuestions } from './questions.js';
-import { ANSWER_LIMIT, PERSONAS, answerError, cleanAnswer, countChars, judgeAnswer, summarize } from './judge.js';
-import { buildCertificate, shareUrl } from './certificate.js';
+// 页面总控：今日一题、30 秒交卷、揭晓榜单和证书分享。
+import { loadQuestions, pickQuestion } from './questions.js';
+import { judgeAnswer, scoreOf, medalFor, weightedPoints, collisionRate, countChars, cleanAnswer } from './judge.js';
+import { loadBannedWords, answerError, nicknameError, ANSWER_LIMIT } from './moderate.js';
+import * as store from './store.js';
+import { renderBoard, escapeHtml } from './board.js';
+import { buildCertificate, SHARE_URL } from './certificate.js';
 
-const main = document.querySelector('#main');
-const rulesLink = document.querySelector('.header-rules');
-const homeContent = main.innerHTML;
-const timeLimit = 30;
-const escape = text => String(text).replace(/[&<>"']/gu, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
-let pool;
-let round;
-let countdown;
-let certificateUrl;
+const app = document.querySelector('#app');
+const TIME_LIMIT = 30;
+let pool = [];
+let banned = [];
+let question = null;
+let day = '';
+let countdown = null;
+let certificateUrl = null;
+let revision = 0;
 
-function show(markup) {
-  clearInterval(countdown);
-  if (certificateUrl) {
-    URL.revokeObjectURL(certificateUrl);
-    certificateUrl = undefined;
+function stopTimer() {
+  if (countdown) { clearInterval(countdown); countdown = null; }
+}
+
+function revokeCertificate() {
+  if (certificateUrl) { URL.revokeObjectURL(certificateUrl); certificateUrl = null; }
+}
+
+async function boot() {
+  try {
+    const [questions, words] = await Promise.all([loadQuestions(), loadBannedWords()]);
+    await store.init();
+    pool = questions;
+    banned = words;
+    day = store.dayKey();
+    question = pickQuestion(pool, new Date());
+    render();
+  } catch (error) {
+    app.innerHTML = `<section class="surface"><h1>加载失败</h1><p class="error">${escapeHtml(error.message)}</p><button class="button" id="retry" type="button">重试</button></section>`;
+    app.querySelector('#retry').addEventListener('click', () => location.reload());
   }
-  main.innerHTML = markup;
-  rulesLink.hidden = true;
-  history.replaceState(null, '', location.pathname + location.search);
-  window.scrollTo(0, 0);
-  main.querySelector('h1').focus({ preventScroll: true });
 }
 
-function bindHome() {
-  main.querySelector('#start').addEventListener('click', async event => {
-    const button = event.currentTarget;
-    const error = main.querySelector('#load-error');
-    button.disabled = true;
-    error.hidden = true;
-    try {
-      pool ??= await loadQuestions();
-      if (pool.length < 3) throw new Error('题库至少需要 3 道题。');
-      setup();
-    } catch (failure) {
-      error.textContent = failure instanceof TypeError ? '题库没有加载成功，请刷新页面重试。' : failure.message;
-      error.hidden = false;
-    } finally {
-      button.disabled = false;
-    }
-  });
+function render() {
+  stopTimer();
+  revokeCertificate();
+  const session = store.getSession(day);
+  const author = store.getAuthor(store.prevDayKey(day));
+  app.innerHTML = `
+    <section class="today-card">
+      <div class="today-top"><span class="eyebrow">今日一题 · ${day}</span><span class="pill">免登录 · 30 秒</span></div>
+      <h1 class="page-title">${escapeHtml(question.title)}</h1>
+      <p class="question">${escapeHtml(question.prompt)}</p>
+      ${author ? `<p class="small">本题由昨日的 ${escapeHtml(author.code || '匿名选手')} 命题（本地演示）</p>` : ''}
+      <div id="answer-area"></div>
+    </section>
+    <section class="board-card" id="board-card" aria-labelledby="board-title"></section>
+    <section class="rules" id="rules">
+      <h2>怎么玩</h2>
+      <ol>
+        <li><strong>一句话交卷</strong><span>每天只有一道题，30 秒、最多 40 字，不登录。</span></li>
+        <li><strong>立刻出称号</strong><span>离谱度、体面度、求生欲打分，再看撞车率。</span></li>
+        <li><strong>22:00 开奖</strong><span>开奖前只显示人数；开奖后放出全部答案和榜单。</span></li>
+        <li><strong>存图去分享</strong><span>证书带二维码，可保存图片、复制文案和链接。</span></li>
+      </ol>
+      <p class="small">题目均为虚构处境。不写真实姓名、联系方式或违规行为。本阶段榜单和点击数只保存在你自己的设备里，路演请如实说明。</p>
+    </section>`;
+
+  if (session.mine?.abstain) showAbstain();
+  else if (session.mine) showResult(session.mine);
+  else showForm();
+  renderBoardCard();
 }
 
-function goHome() {
-  show(homeContent);
-  rulesLink.hidden = false;
-  bindHome();
-}
+function showForm() {
+  const area = app.querySelector('#answer-area');
+  area.innerHTML = `<form class="answer-form" novalidate>
+    <label class="visually-hidden" for="answer">你的答案</label>
+    <textarea class="answer-box" id="answer" rows="3" maxlength="60" placeholder="用一句话回答…" aria-describedby="remaining"></textarea>
+    <div class="answer-meta small"><span>请勿写真实姓名、联系方式或违规内容</span><span id="remaining">剩余 40 字</span></div>
+    <div class="timer-row"><span class="timer" id="timer" role="timer">30 秒</span><span class="small">时间到会自动交卷</span></div>
+    <p class="error" id="answer-error" role="alert" hidden></p>
+    <label class="choice"><input type="checkbox" id="private"><span>不上榜，只自己看</span></label>
+    <div class="form-actions"><button class="button button-primary" type="submit">交卷</button></div>
+  </form>`;
 
-function setup() {
-  const descriptions = ['嘴上严格，分数照算。', '慢悠悠地看完你这句。', '笑着笑着就感动了。', '点评总比别人多两句。'];
-  show(`<section class="narrow subpage"><h1 class="page-title" tabindex="-1">选位裁判</h1>
-    <p class="page-intro">裁判只换点评口吻。开始后，第一题立刻计时。</p>
-    <form class="surface setup"><fieldset><legend>裁判口吻</legend><div class="choice-grid">
-    ${PERSONAS.map((name, index) => `<label class="choice"><input type="radio" name="persona" value="${name}" ${index === 1 ? 'checked' : ''}><span><strong>${name}裁判</strong><br><span class="small">${descriptions[index]}</span></span></label>`).join('')}
-    </div></fieldset><div class="form-actions"><button class="button button-primary">第一题，开始</button><button class="button" type="button" id="go-home">回首页</button></div></form></section>`);
-  main.querySelector('#go-home').addEventListener('click', goHome);
-  main.querySelector('form').addEventListener('submit', event => {
-    event.preventDefault();
-    const persona = new FormData(event.currentTarget).get('persona');
-    const alias = `今日选手 ${String(Math.floor(Math.random() * 10_000)).padStart(4, '0')}`;
-    round = { questions: drawQuestions(pool), persona, alias, answers: [] };
-    showQuestion();
-  });
-}
-
-function showQuestion(feedback = '') {
-  const position = round.answers.length;
-  const question = round.questions[position];
-  show(`<section class="narrow subpage">
-    <div class="game-top"><ol class="steps" aria-label="第 ${position + 1} 题，共 3 题">
-    ${round.questions.map((_, index) => `<li ${index === position ? 'aria-current="step"' : ''}>${index + 1}</li>`).join('')}</ol>
-    <span class="timer" id="timer" role="timer">30 秒</span></div>
-    ${feedback ? `<p class="feedback" role="status">${escape(feedback)}</p>` : ''}
-    <form class="surface" novalidate>
-      <h1 class="page-title question-title" tabindex="-1">${escape(question.title)}</h1>
-      <p class="question" id="prompt">${escape(question.prompt)}</p>
-      <label class="visually-hidden" for="answer">你的答案</label><textarea class="answer-box" id="answer" rows="3" placeholder="用一句话回答…" aria-describedby="prompt remaining"></textarea>
-      <div class="answer-meta small"><span>请勿填写真实姓名或联系方式</span><span id="remaining">剩余 40 字</span></div>
-      <p id="answer-error" class="error" role="alert" hidden></p>
-      <div class="form-actions"><button class="button button-primary" type="submit">提交本题</button></div>
-    </form></section>`);
-
-  const field = main.querySelector('#answer');
-  const remaining = main.querySelector('#remaining');
-  const timer = main.querySelector('#timer');
-  const error = main.querySelector('#answer-error');
-  const deadline = Date.now() + timeLimit * 1000;
+  const field = area.querySelector('#answer');
+  const remaining = area.querySelector('#remaining');
+  const timer = area.querySelector('#timer');
+  const error = area.querySelector('#answer-error');
+  const deadline = Date.now() + TIME_LIMIT * 1000;
   let finished = false;
+  field.focus({ preventScroll: true });
 
   field.addEventListener('input', () => {
     const left = ANSWER_LIMIT - countChars(cleanAnswer(field.value));
@@ -103,95 +101,165 @@ function showQuestion(feedback = '') {
   function submit(timedOut) {
     if (finished) return;
     const text = cleanAnswer(field.value);
-    const problem = answerError(text);
+    const problem = answerError(text, banned);
     if (problem && !timedOut) {
-      error.hidden = false;
       error.textContent = problem;
+      error.hidden = false;
       field.setAttribute('aria-invalid', 'true');
       field.focus();
       return;
     }
     finished = true;
-    clearInterval(countdown);
-    const note = !timedOut ? '' : !text ? '时间到，本题弃权。' : problem ? `时间到，本题弃权。${problem}` : '时间到，已自动提交本题。';
-    round.answers.push({ question, text: problem ? '' : text, verdict: problem ? null : judgeAnswer(text, question, round.persona), note });
-    if (round.answers.length === round.questions.length) showResults(note);
-    else showQuestion(note);
+    stopTimer();
+    // 超时或内容不合规时按弃权处理，不会把违规内容写进榜单。
+    if (!text || problem) {
+      store.submitAnswer({ abstain: true, listed: false, ts: new Date().toISOString() }, day);
+      render();
+      return;
+    }
+    const verdict = judgeAnswer(text, question, '佛系');
+    if (!verdict.safe) {
+      store.submitAnswer({ abstain: true, listed: false, ts: new Date().toISOString() }, day);
+      render();
+      return;
+    }
+    const before = store.getAnswerEntries(question.id, day);
+    const collision = collisionRate(text, before);
+    const points = weightedPoints(verdict);
+    const digits = String(Math.floor(Math.random() * 10000)).padStart(4, '0');
+    const entry = {
+      id: `mine-${day}`,
+      code: `今日摆烂选手 ${digits}`,
+      text,
+      verdict,
+      absurd: verdict.absurd,
+      polite: verdict.polite,
+      survive: verdict.survive,
+      score: scoreOf(verdict),
+      medal: medalFor(points),
+      award: verdict.award,
+      collision,
+      ts: new Date().toISOString(),
+      listed: !area.querySelector('#private').checked
+    };
+    store.submitAnswer(entry, day);
+    render();
   }
 
   function tick() {
     const seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
-    if (timer.textContent !== `${seconds} 秒`) timer.textContent = `${seconds} 秒`;
+    timer.textContent = `${seconds} 秒`;
     timer.classList.toggle('danger', seconds <= 5);
     if (seconds === 0) submit(true);
   }
 
-  main.querySelector('form').addEventListener('submit', event => {
+  area.querySelector('form').addEventListener('submit', event => {
     event.preventDefault();
     submit(Date.now() >= deadline);
   });
-  countdown = setInterval(tick, 100);
+  countdown = setInterval(tick, 200);
 }
 
-function showResults(feedback) {
-  const result = summarize(round.answers);
-  const total = result.score === null ? '全轮弃权' : `${result.score.toFixed(2)} 分`;
-  show(`<section class="wrap subpage"><h1 class="page-title" tabindex="-1">你的专属奖状</h1>
-    <p class="page-intro">${escape(round.persona)}裁判 · 本地模拟评分</p>
-    ${feedback ? `<p class="feedback" role="status">${escape(feedback)}</p>` : ''}
-    <div class="result-layout">
-      <div class="result">
-        <div class="result-from"><span>${escape(result.medal)}</span><span>${total}</span></div>
-        <h2>${escape(result.award)}</h2>
-        ${result.score === null ? '' : '<p class="small">总分取已作答题目的平均分。</p>'}
-        <ol class="answer-results">${round.answers.map(({ question, text, verdict }) => `<li>
-          <strong>${escape(question.title)}</strong>
-          ${verdict ? `<blockquote>${escape(text)}</blockquote><p>${escape(verdict.comment)}</p>
-          <dl><div><dt>离谱度</dt><dd>${verdict.absurd}</dd></div><div><dt>体面度</dt><dd>${verdict.polite}</dd></div><div><dt>求生欲</dt><dd>${verdict.survive}</dd></div></dl>` : '<p class="small">本题弃权</p>'}</li>`).join('')}</ol>
-      </div>
-      <div class="surface share-tools">
-        <h2>保存和分享</h2>
-        <div class="name-control"><label class="choice"><input type="checkbox" id="use-nickname"><span>奖状用自填昵称</span></label>
-        <label class="nickname-field" id="nickname-field" hidden>你的昵称<input id="nickname" class="input" maxlength="20" autocomplete="off" placeholder="请输入 1 到 10 字"></label></div>
-        <img class="certificate-preview" id="certificate-preview" alt="含三题答案、裁判点评和参赛二维码的奖状预览">
-        <p class="small">微信里可长按奖状图片保存。</p>
-        <div class="form-actions"><button id="save" type="button" class="button button-primary" disabled>保存图片</button><button id="copy" type="button" class="button">复制分享文案</button></div>
-        <p id="share-status" class="small" role="status"></p><textarea id="manual-copy" class="answer-box" aria-label="分享文案" readonly hidden></textarea>
-      </div>
+function showAbstain() {
+  app.querySelector('#answer-area').innerHTML = `<div class="result-card">
+    <h2>本题弃权</h2>
+    <p>时间到了，或者答案没通过检查。这一题没有进榜，也没有证书。</p>
+    <div class="form-actions"><button class="button button-primary" id="again" type="button">再答一次</button></div>
+  </div>`;
+  app.querySelector('#again').addEventListener('click', () => { store.clearMine(day); render(); });
+}
+
+function showResult(entry) {
+  const area = app.querySelector('#answer-area');
+  const revealed = store.isRevealed(day);
+  const entries = store.getAnswerEntries(question.id, day);
+  const ranked = revealed ? (() => {
+    const sorted = [...entries].sort((a, b) => b.score - a.score);
+    const index = sorted.findIndex(item => item.isMine);
+    return index < 0 ? '' : `你的名次：第 ${index + 1} 名 / 共 ${sorted.length} 人（前 ${Math.round((index + 1) / sorted.length * 100)}%）`;
+  })() : '';
+
+  area.innerHTML = `<div class="result-card">
+    <div class="result-top"><span class="medal">${escapeHtml(entry.medal)}</span><span class="score">${Number(entry.score).toFixed(1)} 分</span><span class="pill">已交卷</span></div>
+    <h2 class="award">${escapeHtml(entry.award)}</h2>
+    <blockquote>${escapeHtml(entry.text)}</blockquote>
+    <p class="comment">裁判：${escapeHtml(entry.verdict.comment)}</p>
+    <p class="dims small">离谱度 ${entry.absurd} · 体面度 ${entry.polite} · 求生欲 ${entry.survive}</p>
+    <p class="collision">${entry.collision.percent ? `你的答案和 ${entry.collision.percent}% 的人撞了（示例数据）` : '全场独一份（示例数据）'}</p>
+    ${ranked ? `<p class="rank">${ranked}</p>` : '<p class="small">今日答案 22:00 揭晓，先看看你的分数。</p>'}
+    ${entry.listed === false ? '<p class="small">你选择了不上榜，证书依然可以生成。</p>' : ''}
+    <label class="choice"><input type="checkbox" id="use-nickname"><span>证书用自填昵称（最多 8 字）</span></label>
+    <label class="nickname-field" id="nickname-field" hidden>昵称<input class="input" id="nickname" maxlength="8" autocomplete="off"></label>
+    <img class="certificate-preview" id="cert-preview" alt="包含你的答案、称号、群像和二维码的证书预览">
+    <p id="cert-status" class="small" role="status"></p>
+    <div class="form-actions">
+      <button class="button button-primary" id="save" type="button" disabled>保存图片</button>
+      <button class="button" id="copy-text" type="button">复制分享文案</button>
+      <button class="button" id="copy-link" type="button">复制链接</button>
     </div>
-    <div class="form-actions"><button id="replay" type="button" class="button">再赛一轮</button><button id="home" type="button" class="button">回首页</button></div>
-    </section>`);
+    <div class="form-actions"><button class="button" id="again" type="button">再答一次</button></div>
+  </div>`;
 
-  main.querySelector('#replay').addEventListener('click', setup);
-  main.querySelector('#home').addEventListener('click', goHome);
-  bindSharing(result, total);
+  area.querySelector('#again').addEventListener('click', () => { store.clearMine(day); render(); });
+  bindCertificate(area, entry, entries, revealed);
 }
 
-function bindSharing(result, total) {
-  const toggle = main.querySelector('#use-nickname');
-  const nicknameField = main.querySelector('#nickname-field');
-  const nickname = main.querySelector('#nickname');
-  const preview = main.querySelector('#certificate-preview');
-  const status = main.querySelector('#share-status');
-  const save = main.querySelector('#save');
-  const manualCopy = main.querySelector('#manual-copy');
-  let revision = 0;
+async function copy(value) {
+  try { await navigator.clipboard.writeText(value); return true; }
+  catch {
+    const helper = document.createElement('textarea');
+    helper.value = value;
+    helper.style.position = 'fixed';
+    helper.style.opacity = '0';
+    document.body.append(helper);
+    helper.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch { ok = false; }
+    helper.remove();
+    return ok;
+  }
+}
+
+function bindCertificate(area, entry, entries, revealed) {
+  const toggle = area.querySelector('#use-nickname');
+  const nicknameField = area.querySelector('#nickname-field');
+  const nickname = area.querySelector('#nickname');
+  const preview = area.querySelector('#cert-preview');
+  const status = area.querySelector('#cert-status');
+  const save = area.querySelector('#save');
+  let localRevision = 0;
 
   async function refresh() {
-    const generation = ++revision;
-    const name = toggle.checked ? nickname.value.trim() : round.alias;
-    const canUseName = name && countChars(name) <= 10 && !answerError(name);
+    const generation = ++localRevision;
+    const custom = toggle.checked ? nickname.value.trim() : '';
+    const problem = custom ? nicknameError(custom, banned) : '';
+    const displayName = custom && !problem ? custom : entry.code;
+    status.textContent = problem ? `${problem}证书暂用选手代号。` : '';
     save.disabled = true;
-    status.textContent = toggle.checked && !canUseName ? '请输入 1 到 10 字昵称，避免使用真实姓名或联系方式。奖状暂用选手代号。' : '';
     try {
-      const blob = await buildCertificate(round, result, toggle.checked && canUseName ? name : round.alias);
-      if (generation !== revision || !preview.isConnected) return;
-      if (certificateUrl) URL.revokeObjectURL(certificateUrl);
+      const others = entries.filter(item => !item.isMine).slice(0, 3).map(item => ({
+        code: item.code, text: item.text, award: item.award || '今日离谱选手'
+      }));
+      const blob = await buildCertificate({
+        code: displayName,
+        medal: entry.medal,
+        score: entry.score,
+        award: entry.award,
+        text: entry.text,
+        comment: entry.verdict.comment,
+        collision: entry.collision,
+        others,
+        revealed,
+        answerCount: entries.length,
+        local: ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
+      });
+      if (generation !== localRevision || !preview.isConnected) return;
+      revokeCertificate();
       certificateUrl = URL.createObjectURL(blob);
       preview.src = certificateUrl;
       save.disabled = false;
-    } catch (failure) {
-      if (generation === revision) status.textContent = failure.message;
+    } catch (error) {
+      if (generation === localRevision) status.textContent = error.message;
     }
   }
 
@@ -201,37 +269,60 @@ function bindSharing(result, total) {
     refresh();
   });
   nickname.addEventListener('input', refresh);
+
   save.addEventListener('click', () => {
     if (!certificateUrl) return;
     const link = document.createElement('a');
     link.href = certificateUrl;
-    link.download = '离谱奥运会奖状.png';
+    link.download = '离谱奥运会证书.png';
     document.body.append(link);
     link.click();
     link.remove();
+    store.bumpClick('save', day);
     status.textContent = '已发起保存。微信里也可以长按图片保存。';
   });
-  main.querySelector('#copy').addEventListener('click', async () => {
-    const text = `我在离谱奥运会拿到了「${result.award}」！${total}。三道校园神题，换你来试试：${shareUrl}`;
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      manualCopy.value = text;
-      manualCopy.hidden = false;
-      manualCopy.focus();
-      manualCopy.select();
-      manualCopy.setSelectionRange(0, text.length);
-      try {
-        if (!document.execCommand('copy')) throw new Error();
-      } catch {
-        status.textContent = '长按选中的文案即可复制。';
-        return;
-      }
-    }
-    manualCopy.hidden = true;
-    status.textContent = '分享文案已复制。';
+
+  area.querySelector('#copy-text').addEventListener('click', async () => {
+    const message = `我在离谱奥运会拿到「${entry.award}」${Number(entry.score).toFixed(1)} 分。今晚 22:00 开奖，来看你排第几：${SHARE_URL}`;
+    status.textContent = await copy(message) ? '分享文案已复制，记得保存上面的证书图。' : '复制失败，请长按下方链接手动复制。';
+    store.bumpClick('copy', day);
   });
+
+  area.querySelector('#copy-link').addEventListener('click', async () => {
+    status.textContent = await copy(SHARE_URL) ? '链接已复制，可以发到微信群或私聊。' : '复制失败，请从地址栏复制。';
+    store.bumpClick('link', day);
+  });
+
   refresh();
 }
 
-bindHome();
+function renderBoardCard() {
+  const card = app.querySelector('#board-card');
+  const entries = store.getAnswerEntries(question.id, day);
+  const revealed = store.isRevealed(day);
+
+  if (revealed && !store.getAuthor(day) && entries.length) {
+    const candidates = entries.filter(item => !item.isSeed);
+    const poolForAuthor = candidates.length ? candidates : entries;
+    const winner = [...poolForAuthor].sort((a, b) => b.score - a.score)[0];
+    store.setAuthor(day, { code: winner.code, text: winner.text });
+  }
+
+  const author = store.getAuthor(day);
+  card.innerHTML = `<div class="board-head"><h2 id="board-title">今日榜单</h2><span class="pill">${revealed ? '已开奖' : '22:00 开奖'}</span></div>
+    ${revealed
+      ? `<p class="winner">今日出题权：${escapeHtml(author?.code || '示例选手')} · 明天的题由 TA 出（本地演示）</p>`
+      : `<p class="teaser">今日 ${entries.length} 人已交卷，答案 22:00 揭晓。先答先占位。</p><button class="button" id="demo-reveal" type="button">提前看看开奖效果（演示）</button>`}
+    <div id="board-list"></div>`;
+
+  renderBoard(card.querySelector('#board-list'), {
+    entries,
+    revealed,
+    onChange: () => renderBoardCard()
+  });
+
+  const demo = card.querySelector('#demo-reveal');
+  if (demo) demo.addEventListener('click', () => { store.setDemoReveal(true); render(); });
+}
+
+boot();
