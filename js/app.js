@@ -1,4 +1,4 @@
-// 页面总控：今日一题、按或不按、揭晓百分比、复制分享。
+// 页面总控：今日一题按或不按、两难排行榜、复制分享。
 import { loadQuestions, pickQuestion } from './questions.js';
 import * as store from './store.js';
 import { escapeHtml } from './board.js';
@@ -8,6 +8,8 @@ const app = document.querySelector('#app');
 let pool = [];
 let question = null;
 let day = '';
+let boardMode = 'hot';
+let openId = null;
 
 async function boot() {
   try {
@@ -22,13 +24,12 @@ async function boot() {
 }
 
 function render() {
-  const vote = store.getVote(day);
   app.innerHTML = `
     <section class="howto" aria-label="怎么玩">
       <ol>
         <li><strong>每天一个两难</strong><span>看完只有两个选择：按，或者不按。</span></li>
         <li><strong>选完立刻揭晓</strong><span>看百分之多少的人和你选了同一边。</span></li>
-        <li><strong>复制去分享</strong><span>复制文案和链接，发给朋友让他们也来选。</span></li>
+        <li><strong>排行榜能翻旧题</strong><span>按热度或按"最想按"排，没投过的也能补投。</span></li>
       </ol>
     </section>
     <section class="today-card" id="today">
@@ -38,46 +39,37 @@ function render() {
       <div id="answer-area"></div>
     </section>
     <section class="board-card" id="board-card" aria-labelledby="board-title"></section>
-    <p class="small footnote">题目均为虚构的两难处境。现在百分比是示例数据加你这一票，全网统计要等接上后端。</p>`;
+    <p class="small footnote">题目均为虚构的两难处境。现在票数是示例数据加你这一票，全网统计要等接上后端。</p>`;
 
-  if (vote) showResult(vote);
-  else showButtons();
-  renderBoardCard();
+  showToday();
+  renderBoard();
 }
 
-function showButtons() {
+// 今日一题：投完立刻揭晓百分比。
+function showToday() {
   const area = app.querySelector('#answer-area');
-  area.innerHTML = `<p class="small label">你会按吗？</p>
-    <div class="vote-actions">
-      <button class="button button-primary vote" id="vote-yes" type="button">按</button>
-      <button class="button vote" id="vote-no" type="button">不按</button>
-    </div>`;
-  area.querySelector('#vote-yes').addEventListener('click', () => cast('yes'));
-  area.querySelector('#vote-no').addEventListener('click', () => cast('no'));
-}
+  const pick = store.getPick(question.id);
+  if (!pick) {
+    area.innerHTML = `<p class="small label">你会按吗？</p>
+      <div class="vote-actions">
+        <button class="button button-primary vote" id="vote-yes" type="button">按</button>
+        <button class="button vote" id="vote-no" type="button">不按</button>
+      </div>`;
+    area.querySelector('#vote-yes').addEventListener('click', () => cast(question.id, 'yes'));
+    area.querySelector('#vote-no').addEventListener('click', () => cast(question.id, 'no'));
+    return;
+  }
 
-function cast(choice) {
-  if (store.dayKey() !== day) { location.reload(); return; }
-  store.submitVote(choice, day);
-  render();
-  app.querySelector('#result-title')?.focus({ preventScroll: true });
-}
-
-function showResult(choice) {
-  const area = app.querySelector('#answer-area');
-  const tally = store.getTally(question, day);
-  const mine = choice === 'yes' ? tally.yesPercent : tally.noPercent;
-  const side = choice === 'yes' ? '按' : '不按';
-  const majority = tally.yesPercent === tally.noPercent ? '' : (choice === 'yes' ? tally.yesPercent > tally.noPercent : tally.noPercent > tally.yesPercent) ? '你和多数人站在一边。' : '你和多数人站在两边。';
+  const tally = store.getTally(question);
+  const side = pick === 'yes' ? '按' : '不按';
+  const mine = pick === 'yes' ? tally.yesPercent : tally.noPercent;
+  const majority = tally.yesPercent === tally.noPercent ? '' : (pick === 'yes' ? tally.yesPercent > tally.noPercent : tally.noPercent > tally.yesPercent) ? '你和多数人站在一边。' : '你和多数人站在两边。';
 
   area.innerHTML = `<div class="result-card">
     <h2 id="result-title" tabindex="-1">你选了「${side}」</h2>
     <p class="comment-main">${mine}% 的人和你一样</p>
     <p class="rank">${majority}共 ${tally.total} 人参与（含示例数据）。</p>
-    <div class="bars" role="img" aria-label="按 ${tally.yesPercent}%，不按 ${tally.noPercent}%">
-      <div class="bar-row"><span class="bar-name">按</span><span class="bar-track"><span class="bar-fill" style="width:${tally.yesPercent}%"></span></span><span class="bar-num">${tally.yesPercent}%</span></div>
-      <div class="bar-row"><span class="bar-name">不按</span><span class="bar-track"><span class="bar-fill alt" style="width:${tally.noPercent}%"></span></span><span class="bar-num">${tally.noPercent}%</span></div>
-    </div>
+    ${barsHtml(tally)}
     <p id="share-status" class="small" role="status"></p>
     <textarea class="input" id="share-value" rows="3" readonly aria-label="手动复制内容" hidden></textarea>
     <div class="form-actions">
@@ -87,12 +79,22 @@ function showResult(choice) {
     <div class="form-actions"><button class="button" id="again" type="button">重新选择</button></div>
   </div>`;
 
-  area.querySelector('#again').addEventListener('click', () => {
-    store.submitVote(null, day);
-    render();
-    app.querySelector('#vote-yes')?.focus({ preventScroll: true });
-  });
-  bindShare(area, choice, tally, side);
+  area.querySelector('#again').addEventListener('click', () => cast(question.id, null));
+  bindShare(area, pick, tally, side);
+}
+
+function barsHtml(tally) {
+  return `<div class="bars" role="img" aria-label="按 ${tally.yesPercent}%，不按 ${tally.noPercent}%">
+      <div class="bar-row"><span class="bar-name">按</span><span class="bar-track"><span class="bar-fill" style="width:${tally.yesPercent}%"></span></span><span class="bar-num">${tally.yesPercent}%</span></div>
+      <div class="bar-row"><span class="bar-name">不按</span><span class="bar-track"><span class="bar-fill alt" style="width:${tally.noPercent}%"></span></span><span class="bar-num">${tally.noPercent}%</span></div>
+    </div>`;
+}
+
+function cast(questionId, choice) {
+  store.submitPick(questionId, choice);
+  render();
+  const focusTarget = choice ? app.querySelector('#result-title') : app.querySelector('#vote-yes');
+  focusTarget?.focus({ preventScroll: true });
 }
 
 async function copy(value) {
@@ -111,7 +113,7 @@ async function copy(value) {
   }
 }
 
-function bindShare(area, choice, tally, side) {
+function bindShare(area, pick, tally, side) {
   const status = area.querySelector('#share-status');
   const shareValue = area.querySelector('#share-value');
 
@@ -130,7 +132,8 @@ function bindShare(area, choice, tally, side) {
   }
 
   area.querySelector('#copy-text').addEventListener('click', () => {
-    const message = `「${question.title}」我选了${side}，${choice === 'yes' ? tally.yesPercent : tally.noPercent}% 的人和我一样。你会按吗？${SHARE_URL}`;
+    const mine = pick === 'yes' ? tally.yesPercent : tally.noPercent;
+    const message = `「${question.title}」我选了${side}，${mine}% 的人和我一样。你会按吗？${SHARE_URL}`;
     share(message, 'copy', '分享文案已复制。');
   });
   area.querySelector('#copy-link').addEventListener('click', () => {
@@ -138,20 +141,62 @@ function bindShare(area, choice, tally, side) {
   });
 }
 
-function renderBoardCard() {
+// 排行榜：把所有两难题按热度或"想按比例"排序，点开就能补投。
+function renderBoard() {
   const card = app.querySelector('#board-card');
-  const vote = store.getVote(day);
-  const tally = store.getTally(question, day);
-  card.innerHTML = `<div class="board-head"><h2 id="board-title">今日两栏</h2><span class="pill">共 ${tally.total} 人</span></div>
-    <div class="split">
-      <div class="split-col ${vote === 'yes' ? 'mine' : ''}">
-        <h3>按</h3><p class="split-num">${tally.yesPercent}%</p><p class="small">${tally.yes} 人${vote === 'yes' ? ' · 含你' : ''}</p>
-      </div>
-      <div class="split-col ${vote === 'no' ? 'mine' : ''}">
-        <h3>不按</h3><p class="split-num">${tally.noPercent}%</p><p class="small">${tally.no} 人${vote === 'no' ? ' · 含你' : ''}</p>
-      </div>
+  const rows = pool.map(item => ({ item, tally: store.getTally(item) }));
+  const sorted = [...rows].sort((a, b) => {
+    if (boardMode === 'yes') return b.tally.yesPercent - a.tally.yesPercent || b.tally.total - a.tally.total;
+    return b.tally.total - a.tally.total || b.tally.yesPercent - a.tally.yesPercent;
+  });
+  const picks = Object.keys(store.getAllPicks()).length;
+
+  card.innerHTML = `<div class="board-head"><h2 id="board-title">两难排行榜</h2><span class="pill">已投 ${picks} / ${pool.length} 题</span></div>
+    <div class="tabs" role="group" aria-label="排序方式">
+      <button type="button" class="tab" data-mode="hot" aria-pressed="${boardMode === 'hot'}">最多人投</button>
+      <button type="button" class="tab" data-mode="yes" aria-pressed="${boardMode === 'yes'}">最想按</button>
     </div>
-    <p class="teaser">${vote ? '数字含示例数据和你这一票；接上后端后就是全网真实统计。' : '先在上面选一个，这里才会显示你的位置。'}</p>`;
+    <ol class="entries">${sorted.map((row, index) => {
+      const { item, tally } = row;
+      const isToday = item.id === question.id;
+      const open = openId === item.id;
+      const pick = tally.pick;
+      return `<li class="entry ${pick ? 'mine' : ''}">
+        <button type="button" class="entry-head" data-id="${escapeHtml(item.id)}" aria-expanded="${open}">
+          <span class="rank">${String(index + 1).padStart(2, '0')}</span>
+          <strong>${escapeHtml(item.title)}</strong>
+          ${isToday ? '<span class="badge mine-badge">今日</span>' : ''}
+          ${pick ? `<span class="badge">你选了${pick === 'yes' ? '按' : '不按'}</span>` : ''}
+          <span class="score">${tally.total} 人</span>
+        </button>
+        ${open ? `<div class="entry-body">
+          <p class="entry-text">${escapeHtml(item.prompt)}</p>
+          ${barsHtml(tally)}
+          <div class="vote-actions small-vote">
+            <button type="button" class="button ${pick === 'yes' ? 'button-primary' : ''}" data-pick="yes" data-id="${escapeHtml(item.id)}">按${pick === 'yes' ? ' ✓' : ''}</button>
+            <button type="button" class="button ${pick === 'no' ? 'button-primary' : ''}" data-pick="no" data-id="${escapeHtml(item.id)}">不按${pick === 'no' ? ' ✓' : ''}</button>
+          </div>
+        </div>` : ''}
+      </li>`;
+    }).join('')}</ol>
+    <p class="teaser">点标题展开题目，可以直接补投。票数含示例数据和你自己的选择。</p>`;
+
+  card.querySelectorAll('.tab').forEach(button => button.addEventListener('click', () => {
+    boardMode = button.dataset.mode;
+    renderBoard();
+    card.querySelector(`[data-mode="${boardMode}"]`).focus({ preventScroll: true });
+  }));
+
+  card.querySelectorAll('.entry-head').forEach(button => button.addEventListener('click', () => {
+    openId = openId === button.dataset.id ? null : button.dataset.id;
+    renderBoard();
+    card.querySelector(`.entry-head[data-id="${button.dataset.id}"]`)?.focus({ preventScroll: true });
+  }));
+
+  card.querySelectorAll('[data-pick]').forEach(button => button.addEventListener('click', () => {
+    store.submitPick(button.dataset.id, button.dataset.pick);
+    renderBoard();
+  }));
 }
 
 boot();

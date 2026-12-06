@@ -57,25 +57,45 @@ export function clearMine(day = dayKey()) {
   write(day, data);
 }
 
-// 投票：只有"按"和"不按"两种选择，同一天只记最后一次；传 null 表示撤销。
-export function submitVote(choice, day = dayKey()) {
-  const data = read(day);
-  if (choice === 'yes' || choice === 'no') data.vote = choice;
-  else delete data.vote;
-  write(day, data);
+// 投票按题目编号记录，这样往期题目也能投，排行榜才知道你投过哪些。
+const PICK_KEY = NS + 'picks';
+
+function readPicks() {
+  try { return JSON.parse(memory.get(PICK_KEY) ?? localStorage.getItem(PICK_KEY)) || {}; }
+  catch { return {}; }
 }
 
-export function getVote(day = dayKey()) { return read(day).vote || null; }
+function writePicks(picks) {
+  const value = JSON.stringify(picks);
+  try {
+    localStorage.setItem(PICK_KEY, value);
+    memory.delete(PICK_KEY);
+  } catch {
+    memory.set(PICK_KEY, value);
+  }
+}
+
+// choice 传 'yes' 或 'no'；传 null 表示撤销这一题的选择。
+export function submitPick(questionId, choice) {
+  const picks = readPicks();
+  if (choice === 'yes' || choice === 'no') picks[questionId] = choice;
+  else delete picks[questionId];
+  writePicks(picks);
+}
+
+export function getPick(questionId) { return readPicks()[questionId] || null; }
+
+export function getAllPicks() { return readPicks(); }
 
 // 全网计数以后接后端；现在 = 题库里的示例数 + 本机这一票。
-export function getTally(question, day = dayKey()) {
+export function getTally(question) {
   const seed = question?.seed || {};
-  const vote = getVote(day);
-  const yes = (seed.yes || 0) + (vote === 'yes' ? 1 : 0);
-  const no = (seed.no || 0) + (vote === 'no' ? 1 : 0);
+  const pick = getPick(question?.id);
+  const yes = (seed.yes || 0) + (pick === 'yes' ? 1 : 0);
+  const no = (seed.no || 0) + (pick === 'no' ? 1 : 0);
   const total = yes + no;
   const yesPercent = total ? Math.round((yes / total) * 100) : 0;
-  return { yes, no, total, yesPercent, noPercent: total ? 100 - yesPercent : 0 };
+  return { yes, no, total, yesPercent, noPercent: total ? 100 - yesPercent : 0, pick };
 }
 
 export function getDraft(day = dayKey()) {
