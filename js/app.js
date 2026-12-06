@@ -70,6 +70,7 @@ function showToday() {
     <p class="comment-main">${mine}% 的人和你一样</p>
     <p class="rank">${majority}共 ${tally.total} 人参与（含示例数据）。</p>
     ${barsHtml(tally)}
+    ${reasonsHtml(question, pick)}
     <p id="share-status" class="small" role="status"></p>
     <textarea class="input" id="share-value" rows="3" readonly aria-label="手动复制内容" hidden></textarea>
     <div class="form-actions">
@@ -87,6 +88,20 @@ function barsHtml(tally) {
   return `<div class="bars" role="img" aria-label="按 ${tally.yesPercent}%，不按 ${tally.noPercent}%">
       <div class="bar-row"><span class="bar-name">按</span><span class="bar-track"><span class="bar-fill" style="width:${tally.yesPercent}%"></span></span><span class="bar-num">${tally.yesPercent}%</span></div>
       <div class="bar-row"><span class="bar-name">不按</span><span class="bar-track"><span class="bar-fill alt" style="width:${tally.noPercent}%"></span></span><span class="bar-num">${tally.noPercent}%</span></div>
+    </div>`;
+}
+
+// 别人为什么这么选（示例数据）。先显示和你同边的，再显示另一边的。
+function reasonsHtml(item, pick) {
+  const list = item.reasons || [];
+  if (!list.length) return '';
+  const ordered = [...list].sort((a, b) => (b.side === pick ? 1 : 0) - (a.side === pick ? 1 : 0));
+  return `<div class="reasons">
+      <p class="small label">别人怎么想<span class="badge">示例</span></p>
+      <ul class="reason-list">${ordered.map(row => `<li class="reason ${row.side === pick ? 'same' : ''}">
+        <span class="reason-side">${row.side === 'yes' ? '按' : '不按'}</span>
+        <span class="reason-text">${escapeHtml(row.text)}</span>
+      </li>`).join('')}</ul>
     </div>`;
 }
 
@@ -172,6 +187,7 @@ function renderBoard() {
         ${open ? `<div class="entry-body">
           <p class="entry-text">${escapeHtml(item.prompt)}</p>
           ${barsHtml(tally)}
+          ${reasonsHtml(item, pick)}
           <div class="vote-actions small-vote">
             <button type="button" class="button ${pick === 'yes' ? 'button-primary' : ''}" data-pick="yes" data-id="${escapeHtml(item.id)}">按${pick === 'yes' ? ' ✓' : ''}</button>
             <button type="button" class="button ${pick === 'no' ? 'button-primary' : ''}" data-pick="no" data-id="${escapeHtml(item.id)}">不按${pick === 'no' ? ' ✓' : ''}</button>
