@@ -1,0 +1,42 @@
+<!doctype html>
+<!-- 全站入口，提供首页和游戏界面的公共结构。 -->
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fcf4df">
+  <meta name="description" content="三道校园离谱题，用一句话应战，领走你的专属奖状。">
+  <title>离谱奥运会</title>
+  <link rel="icon" href="./assets/mascot.webp" type="image/webp">
+  <link rel="stylesheet" href="./css/site.css">
+  <script type="module" src="./js/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+  <header class="header">
+    <div class="wrap header-inner">
+      <a class="brand" href="./" aria-label="离谱奥运会首页"><span class="brand-mark" aria-hidden="true"><i></i></span>离谱奥运会</a>
+      <a class="header-rules" href="#rules">玩法规则</a>
+    </div>
+  </header>
+  <main id="main" tabindex="-1" class="main">
+    <section class="wrap hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <h1 id="hero-title" tabindex="-1">离谱<span>奥运会</span></h1>
+        <p>三道校园离谱题，用一句话应战。<br>答完领一张你的专属奖状。</p>
+        <div class="hero-actions"><button type="button" class="button button-start" id="start">开始比赛</button><small>免登录 · 每题 30 秒</small></div>
+        <p class="error" id="load-error" role="alert" hidden></p>
+      </div>
+      <figure class="hero-art"><img src="./assets/mascot.webp" width="1050" height="700" alt="戴紫色头带的黄鸭举着奖杯冲过跑道"></figure>
+    </section>
+    <section id="rules" class="wrap agenda" aria-labelledby="rules-title">
+      <div class="section-header"><h2 id="rules-title">怎么玩</h2></div>
+      <ol class="events">
+        <li class="event"><div class="event-title"><span aria-hidden="true">1</span><h3>一句话作答</h3></div><p>随机抽三道题，每题最多 40 字。别写真实姓名或联系方式。</p></li>
+        <li class="event"><div class="event-title"><span aria-hidden="true">2</span><h3>裁判打分</h3></div><p>离谱度、体面度、求生欲各打 1 到 5 分。可以自己选裁判的点评口吻。</p></li>
+        <li class="event"><div class="event-title"><span aria-hidden="true">3</span><h3>领奖出图</h3></div><p>三题汇成一张奖状，能保存图片、复制文案。朋友扫图就能来应战。</p></li>
+      </ol>
+    </section>
+  </main>
+</body>
+</html>
