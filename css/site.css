@@ -66,9 +66,6 @@ h1, h2, h3, .brand { font-family: var(--display); }
 .answer-meta { display: flex; justify-content: space-between; gap: .6rem; margin-top: .35rem; }
 #remaining { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .answer-meta .limit { color: var(--red); }
-.timer-row { display: flex; align-items: baseline; gap: .7rem; margin-top: .7rem; }
-.timer { font-size: 1.5rem; font-weight: 900; font-variant-numeric: tabular-nums; }
-.timer.danger { color: var(--red); }
 .choice { display: flex; align-items: flex-start; gap: .5rem; margin-top: .8rem; line-height: 1.45; cursor: pointer; }
 input[type="checkbox"] { accent-color: var(--purple); margin-top: .22rem; }
 .form-actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1rem; }

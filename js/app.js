@@ -1,4 +1,4 @@
-// 页面总控：今日一题、30 秒交卷、揭晓榜单和证书分享。
+// 页面总控：今日一题、自由作答、揭晓榜单和证书分享。
 import { loadQuestions, pickQuestion } from './questions.js';
 import { judgeAnswer, scoreOf, medalFor, weightedPoints, collisionRate, countChars, cleanAnswer } from './judge.js';
 import { loadBannedWords, answerError, nicknameError, ANSWER_LIMIT } from './moderate.js';
@@ -7,18 +7,12 @@ import { renderBoard, escapeHtml } from './board.js';
 import { buildCertificate, SHARE_URL } from './certificate.js';
 
 const app = document.querySelector('#app');
-const TIME_LIMIT = 30;
 let pool = [];
 let banned = [];
 let question = null;
 let day = '';
-let countdown = null;
 let certificateUrl = null;
 let revision = 0;
-
-function stopTimer() {
-  if (countdown) { clearInterval(countdown); countdown = null; }
-}
 
 function revokeCertificate() {
   if (certificateUrl) { URL.revokeObjectURL(certificateUrl); certificateUrl = null; }
@@ -40,13 +34,12 @@ async function boot() {
 }
 
 function render() {
-  stopTimer();
   revokeCertificate();
   const session = store.getSession(day);
   const author = store.getAuthor(store.prevDayKey(day));
   app.innerHTML = `
     <section class="today-card">
-      <div class="today-top"><span class="eyebrow">今日一题 · ${day}</span><span class="pill">免登录 · 30 秒</span></div>
+      <div class="today-top"><span class="eyebrow">今日一题 · ${day}</span><span class="pill">免登录 · 不计时</span></div>
       <h1 class="page-title">${escapeHtml(question.title)}</h1>
       <p class="question">${escapeHtml(question.prompt)}</p>
       ${author ? `<p class="small">本题由昨日的 ${escapeHtml(author.code || '匿名选手')} 命题（本地演示）</p>` : ''}
@@ -56,7 +49,7 @@ function render() {
     <section class="rules" id="rules">
       <h2>怎么玩</h2>
       <ol>
-        <li><strong>一句话交卷</strong><span>每天只有一道题，30 秒、最多 40 字，不登录。</span></li>
+        <li><strong>一句话交卷</strong><span>每天只有一道题，最多 40 字，不登录、不计时。</span></li>
         <li><strong>立刻出称号</strong><span>离谱度、体面度、求生欲打分，再看撞车率。</span></li>
         <li><strong>22:00 开奖</strong><span>开奖前只显示人数；开奖后放出全部答案和榜单。</span></li>
         <li><strong>存图去分享</strong><span>证书带二维码，可保存图片、复制文案和链接。</span></li>
@@ -76,7 +69,6 @@ function showForm() {
     <label class="visually-hidden" for="answer">你的答案</label>
     <textarea class="answer-box" id="answer" rows="3" maxlength="60" placeholder="用一句话回答…" aria-describedby="remaining"></textarea>
     <div class="answer-meta small"><span>请勿写真实姓名、联系方式或违规内容</span><span id="remaining">剩余 40 字</span></div>
-    <div class="timer-row"><span class="timer" id="timer" role="timer">30 秒</span><span class="small">时间到会自动交卷</span></div>
     <p class="error" id="answer-error" role="alert" hidden></p>
     <label class="choice"><input type="checkbox" id="private"><span>不上榜，只自己看</span></label>
     <div class="form-actions"><button class="button button-primary" type="submit">交卷</button></div>
@@ -84,9 +76,7 @@ function showForm() {
 
   const field = area.querySelector('#answer');
   const remaining = area.querySelector('#remaining');
-  const timer = area.querySelector('#timer');
   const error = area.querySelector('#answer-error');
-  const deadline = Date.now() + TIME_LIMIT * 1000;
   let finished = false;
   field.focus({ preventScroll: true });
 
@@ -98,11 +88,11 @@ function showForm() {
     field.removeAttribute('aria-invalid');
   });
 
-  function submit(timedOut) {
+  function submit() {
     if (finished) return;
     const text = cleanAnswer(field.value);
     const problem = answerError(text, banned);
-    if (problem && !timedOut) {
+    if (problem) {
       error.textContent = problem;
       error.hidden = false;
       field.setAttribute('aria-invalid', 'true');
@@ -110,13 +100,6 @@ function showForm() {
       return;
     }
     finished = true;
-    stopTimer();
-    // 超时或内容不合规时按弃权处理，不会把违规内容写进榜单。
-    if (!text || problem) {
-      store.submitAnswer({ abstain: true, listed: false, ts: new Date().toISOString() }, day);
-      render();
-      return;
-    }
     const verdict = judgeAnswer(text, question, '佛系');
     if (!verdict.safe) {
       store.submitAnswer({ abstain: true, listed: false, ts: new Date().toISOString() }, day);
@@ -146,18 +129,10 @@ function showForm() {
     render();
   }
 
-  function tick() {
-    const seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
-    timer.textContent = `${seconds} 秒`;
-    timer.classList.toggle('danger', seconds <= 5);
-    if (seconds === 0) submit(true);
-  }
-
   area.querySelector('form').addEventListener('submit', event => {
     event.preventDefault();
-    submit(Date.now() >= deadline);
+    submit();
   });
-  countdown = setInterval(tick, 200);
 }
 
 function showAbstain() {
