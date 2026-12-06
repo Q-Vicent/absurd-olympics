@@ -5,17 +5,18 @@ export const escapeHtml = text => String(text ?? '').replace(/[&<>"']/gu, char =
 
 const totalReactions = entry => store.REACTIONS.reduce((sum, type) => sum + (entry.reactions?.[type] || 0), 0);
 
-export function renderBoard(container, { entries, revealed, onChange }) {
-  let mode = 'score';
+export function rankEntries(entries, mode = 'score') {
+  return [...entries].sort((a, b) => {
+    const popularity = mode === 'pop' ? totalReactions(b) - totalReactions(a) : 0;
+    return popularity || b.score - a.score || String(a.ts).localeCompare(String(b.ts)) || a.id.localeCompare(b.id);
+  });
+}
 
-  function draw() {
-    const sorted = [...entries].sort((a, b) => {
-      if (mode === 'pop') return totalReactions(b) - totalReactions(a) || b.score - a.score;
-      return b.score - a.score || String(a.ts).localeCompare(String(b.ts));
-    });
-    container.innerHTML = `<div class="tabs" role="tablist" aria-label="榜单类型">
-      <button type="button" class="tab" role="tab" data-mode="score" aria-selected="${mode === 'score'}">评分榜</button>
-      <button type="button" class="tab" role="tab" data-mode="pop" aria-selected="${mode === 'pop'}">人气榜</button>
+export function renderBoard(container, { entries, day, mode, onSort, onReact }) {
+  const sorted = rankEntries(entries, mode);
+  container.innerHTML = `<div class="tabs" role="group" aria-label="榜单类型">
+      <button type="button" class="tab" data-mode="score" aria-pressed="${mode === 'score'}">评分榜</button>
+      <button type="button" class="tab" data-mode="pop" aria-pressed="${mode === 'pop'}">人气榜</button>
     </div>
     <ol class="entries">${sorted.map((entry, index) => `<li class="entry ${entry.isMine ? 'mine' : ''}">
       <div class="entry-head"><span class="rank">${String(index + 1).padStart(2, '0')}</span>
@@ -27,23 +28,11 @@ export function renderBoard(container, { entries, revealed, onChange }) {
       <p class="entry-award">称号：${escapeHtml(entry.award || '今日离谱选手')}</p>
       <div class="reactions">${store.REACTIONS.map(type => {
         const count = entry.reactions?.[type] || 0;
-        const active = Boolean(store.myReactions(entry.id)[type]);
-        return revealed
-          ? `<button type="button" class="react ${active ? 'active' : ''}" data-id="${escapeHtml(entry.id)}" data-type="${type}" aria-pressed="${active}">${type} ${count}</button>`
-          : `<span class="react-off">${type} ${count}</span>`;
+        const active = Boolean(store.myReactions(entry.id, day)[type]);
+        return `<button type="button" class="react ${active ? 'active' : ''}" data-id="${escapeHtml(entry.id)}" data-type="${type}" aria-pressed="${active}">${type} ${count}</button>`;
       }).join('')}</div>
     </li>`).join('')}</ol>`;
 
-    container.querySelectorAll('.tab').forEach(button => button.addEventListener('click', () => {
-      mode = button.dataset.mode;
-      draw();
-    }));
-
-    container.querySelectorAll('.react').forEach(button => button.addEventListener('click', () => {
-      store.toggleReaction(button.dataset.id, button.dataset.type);
-      onChange?.();
-    }));
-  }
-
-  draw();
+  container.querySelectorAll('.tab').forEach(button => button.addEventListener('click', () => onSort(button.dataset.mode)));
+  container.querySelectorAll('.react').forEach(button => button.addEventListener('click', () => onReact(button.dataset.id, button.dataset.type)));
 }

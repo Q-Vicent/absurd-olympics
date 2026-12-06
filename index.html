@@ -1,12 +1,12 @@
 <!doctype html>
-<!-- 全站入口：一个页面装下今日一题、揭晓榜单和证书。 -->
+<!-- 全站入口：一个页面装下今日两难、按或不按、百分比揭晓。 -->
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#fcf4df">
-  <meta name="description" content="每天一道校园离谱题，一句话交卷，22:00 开奖，存图去朋友圈。">
-  <title>离谱奥运会 · 今日一题</title>
+  <meta name="description" content="每天一个两难处境，只有两个选择：按，或者不按。选完立刻看百分之多少的人和你一样。">
+  <title>你会按吗 · 今日一题</title>
   <link rel="icon" href="./assets/mascot.webp" type="image/webp">
   <link rel="stylesheet" href="./css/site.css">
   <script type="module" src="./js/app.js"></script>
@@ -15,12 +15,22 @@
   <a class="skip-link" href="#main">跳到主要内容</a>
   <header class="header">
     <div class="wrap header-inner">
-      <a class="brand" href="./" aria-label="离谱奥运会首页"><span class="brand-mark" aria-hidden="true"><i></i></span>离谱奥运会</a>
-      <a class="header-rules" href="#rules">玩法规则</a>
+      <a class="brand" href="./" aria-label="你会按吗首页"><span class="brand-mark" aria-hidden="true"><i></i></span>你会按吗</a>
+      <nav class="header-nav" aria-label="页面导航"><a class="header-rules" href="#today">今日一题</a><a class="header-rules" href="#board-card">榜单</a></nav>
     </div>
   </header>
   <main id="main" tabindex="-1" class="main">
-    <div id="app" class="wrap"><p class="loading">正在准备今日赛题…</p></div>
+    <div id="app" class="wrap">
+      <p id="loading" class="loading">正在准备今日赛题…</p>
+      <section id="local-help" class="today-card" hidden><h1>请从站点地址打开</h1><p class="question">请通过网页地址访问赛场。本地开发可参照项目里的 README.md 启动预览。</p></section>
+      <noscript><p class="loading">请在浏览器里启用 JavaScript，然后重新打开赛场。</p></noscript>
+    </div>
   </main>
+  <script>
+    if (location.protocol === 'file:') {
+      document.querySelector('#loading').hidden = true;
+      document.querySelector('#local-help').hidden = false;
+    }
+  </script>
 </body>
 </html>

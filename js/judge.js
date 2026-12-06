@@ -64,29 +64,3 @@ export function medalFor(points) {
   return '参与勇气奖';
 }
 
-const compact = text => String(text ?? '').normalize('NFKC').toLowerCase().replace(/[\p{P}\s\p{Cf}]/gu, '');
-
-function bigrams(value) {
-  const set = new Set();
-  for (let i = 0; i < value.length - 1; i += 1) set.add(value.slice(i, i + 2));
-  return set;
-}
-
-// 撞车率：和示例答案、今日已交卷答案比，完全一样或高度相似算撞车。
-export function collisionRate(text, answers) {
-  const key = compact(text);
-  const parts = bigrams(key);
-  let matched = 0;
-  for (const item of answers) {
-    const other = compact(item.text);
-    if (!other) continue;
-    if (key === other || key.includes(other) || other.includes(key)) { matched += 1; continue; }
-    const otherParts = bigrams(other);
-    let shared = 0;
-    for (const part of parts) if (otherParts.has(part)) shared += 1;
-    const union = new Set([...parts, ...otherParts]).size;
-    if (union && shared / union >= 0.55) matched += 1;
-  }
-  const total = answers.length;
-  return { percent: total ? Math.round((matched / total) * 100) : 0, matched, total };
-}

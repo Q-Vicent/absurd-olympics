@@ -36,17 +36,18 @@ function wrap(ctx, value, maxWidth, maxLines = 2) {
   let line = '';
   for (const character of String(value)) {
     if (line && ctx.measureText(line + character).width > maxWidth) {
+      if (lines.length === maxLines - 1) {
+        const characters = Array.from(line);
+        while (characters.length && ctx.measureText(characters.join('') + '…').width > maxWidth) characters.pop();
+        lines.push(characters.join('') + '…');
+        return lines;
+      }
       lines.push(line);
       line = '';
-      if (lines.length === maxLines) break;
     }
     line += character;
   }
-  if (lines.length < maxLines && line) lines.push(line);
-  if (lines.length) {
-    const last = lines[lines.length - 1];
-    if (ctx.measureText(last).width > maxWidth) lines[lines.length - 1] = last.slice(0, -1) + '…';
-  }
+  if (line) lines.push(line);
   return lines;
 }
 
@@ -74,37 +75,36 @@ export async function buildCertificate(data) {
   ctx.lineWidth = 4;
   ctx.strokeRect(48, 48, 984, 1344);
   fill('#ffc742', 72, 68, 936, 108);
-  text('离谱奥运会', 98, 140, 58, 900);
-  text('今日离谱证书', 760, 140, 28, 800);
+  text('你会按吗', 98, 140, 58, 900);
+  text('今日两难', 760, 140, 28, 800);
 
-  text(`${data.medal} · ${Number(data.score).toFixed(1)} 分`, 80, 224, 30, 800, purple);
-  text(data.award, 78, 294, 60, 900);
-  text(data.code, 82, 340, 26, 700, '#554365');
+  text(data.title, 80, 224, 30, 800, purple);
+  if (data.code) text(data.code, 82, 262, 24, 700, '#554365');
 
-  fill('#f0e4fb', 72, 370, 936, 220);
-  text('我的这一句', 96, 412, 26, 800, purple);
-  paragraph(data.text, 96, 462, 34, 880, 46, 3);
-  paragraph(`裁判点评：${data.comment}`, 96, 566, 25, 880, 34, 1, '#554365');
+  fill('#f0e4fb', 72, 300, 936, 340);
+  text('今日处境', 96, 344, 26, 800, purple);
+  paragraph(data.prompt, 96, 392, 30, 880, 42, 4);
 
-  const collision = data.collision || { percent: 0 };
-  const collisionText = collision.percent ? `你的答案和 ${collision.percent}% 的人撞了（示例数据）` : '全场独一份（示例数据）';
-  text(collisionText, 82, 632, 25, 700, purple);
+  text(`我选了「${data.side}」`, 96, 580, 46, 900, purple);
+  text(`和我一样的人：${data.percent}%`, 96, 626, 28, 700, '#554365');
 
   fill('#fffaf0', 72, 670, 936, 370);
-  text('今日同题群像', 96, 716, 34, 900);
-  text('以下为示例答案', 790, 716, 22, 600, '#625475');
-  (data.others || []).forEach((item, index) => {
-    const y = 750 + index * 96;
-    fill(index % 2 === 0 ? '#f6ecff' : '#fff4dc', 92, y, 896, 88);
-    text(`${item.code}｜${item.award || '今日离谱选手'}`, 108, y + 34, 22, 800, purple);
-    paragraph(item.text, 108, y + 70, 24, 860, 30, 1, '#3c2b55');
+  text('全场怎么选', 96, 716, 34, 900);
+  text(`共 ${data.total} 人参与`, 790, 716, 22, 600, '#625475');
+  const rows = [['按', data.yesPercent, ''], ['不按', data.noPercent, 'alt']];
+  rows.forEach(([name, percent, kind], index) => {
+    const y = 764 + index * 120;
+    text(name, 96, y + 34, 30, 800, ink);
+    fill('#eadff5', 190, y, 640, 40);
+    fill(kind ? '#8a6bd8' : purple, 190, y, Math.max(4, Math.round(640 * percent / 100)), 40);
+    text(`${percent}%`, 846, y + 32, 30, 900, purple);
   });
 
   fill('#dcc8fb', 72, 1066, 936, 282);
   paintCode(ctx, SHARE_URL, 96, 1092, 220);
-  text('扫码来应战', 350, 1160, 46, 900, purple);
-  text(data.revealed ? '已开奖，来看看你排第几' : '今晚 22:00 开奖，来看你排第几', 350, 1212, 27, 700);
-  text(`今日 ${data.answerCount} 人同题 · 证书由离谱奥运会生成`, 350, 1260, 23, 600, '#554365');
+  text('扫码你会按吗', 350, 1160, 46, 900, purple);
+  text('每天一个两难，选完看百分比', 350, 1212, 27, 700);
+  text(`${data.day} · 你会按吗`, 350, 1260, 23, 600, '#554365');
   if (data.local) text('本地预览二维码，仅这台设备可扫', 350, 1306, 21, 600, '#8b3d5a');
 
   return new Promise((resolve, reject) => canvas.toBlob(blob => {
